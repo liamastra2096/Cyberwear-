@@ -1,0 +1,91 @@
+name: Build APK
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Collect web app files
+        run: |
+          mkdir -p capbuild/www
+          if [ -f src/index.html ]; then
+            cp -r src/. capbuild/www/
+          else
+            rsync -a --exclude='.git' --exclude='.github' --exclude='capbuild' --exclude='node_modules' ./ capbuild/www/
+          fi
+          test -f capbuild/www/index.html
+          rm -f capbuild/www/sw.js
+
+      - name: Create Android project
+        working-directory: capbuild
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.cyberware.loadout",
+            "appName": "Cyberware",
+            "webDir": "www"
+          }
+          EOF
+          npx cap add android
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/><uses-permission android:name="android.permission.VIBRATE"/></manifest>#' android/app/src/main/AndroidManifest.xml
+          npx cap sync android
+
+      - name: Custom app icon (if build/icon.png exists)
+        working-directory: capbuild
+        run: |
+          if [ -f ../build/icon.png ]; then
+            pip install pillow -q
+            python3 - <<'PY'
+          from PIL import Image
+          src = Image.open('../build/icon.png').convert('RGBA')
+          res = 'android/app/src/main/res'
+          dens = {'mdpi': (48, 108), 'hdpi': (72, 162), 'xhdpi': (96, 216), 'xxhdpi': (144, 324), 'xxxhdpi': (192, 432)}
+          for d, (l, f) in dens.items():
+              p = f'{res}/mipmap-{d}'
+              bg = Image.new('RGBA', (l, l), (10, 5, 8, 255))
+              bg.alpha_composite(src.resize((l, l), Image.LANCZOS))
+              bg.convert('RGB').save(f'{p}/ic_launcher.png')
+              bg.convert('RGB').save(f'{p}/ic_launcher_round.png')
+              fg = Image.new('RGBA', (f, f), (0, 0, 0, 0))
+              s = int(f * 0.6)
+              fg.alpha_composite(src.resize((s, s), Image.LANCZOS), ((f - s) // 2, (f - s) // 2))
+              fg.save(f'{p}/ic_launcher_foreground.png')
+          open(f'{res}/values/ic_launcher_background.xml', 'w').write('<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#0A0508</color></resources>')
+          PY
+          fi
+
+      - name: Build APK
+        working-directory: capbuild/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../Cyberware.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cyberware-apk
+          path: Cyberware.apk
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Cyberware.apk
