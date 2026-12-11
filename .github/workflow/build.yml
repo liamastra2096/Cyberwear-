@@ -46,3 +46,4 @@ jobs:
             dist/*.dmg
             dist/*.AppImage
             dist/*.deb
+            
