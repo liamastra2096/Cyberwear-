@@ -16,8 +16,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Only fetch the app files, so stray/oddly named files elsewhere
-          # in the repo (like .github/workflows/build.txt) can't break Windows.
           sparse-checkout: |
             main.js
             package.json
